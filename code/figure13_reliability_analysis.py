@@ -1,54 +1,7 @@
-"""Figure 13: inter-rater reliability by capacity and moment. Gwet's AC2 with the raw agreement beneath it.
-
-One PNG. Each cell shows, in bold, Gwet's AC2 (ordinal weights, chance term over the full 1-5 scale) and,
-beneath it, "PA% (SD)":
-- PA, percent agreement: the share of units on which all the evaluators who rated it gave the same level
-  (agreements / units coded). With two evaluators this is the classic two-coder percent agreement; with more
-  it counts only perfect agreement, so it is lower than the pairwise agreement of data_reliability_analysis.py
-  (the reliability table's 'agreement', the mean share of agreeing rater pairs), which is printed alongside
-  for comparison but not drawn.
-- SD, mean standard deviation of the scores: for each unit, the sample standard deviation (ddof = 1) of the
-  levels the evaluators gave, on the rubric's 1-5 scale; then the mean over the units. Units in perfect
-  agreement count with SD 0. It shows how far apart the scores are beyond whether they match exactly.
-Both use the units rated by at least two evaluators. The cell colour follows AC2 only.
-
-The grid has one column per capacity plus 'All capacities' (the seven pooled, set apart) and four rows (ROWS):
-    Pre-workshop                  human evaluators (H1 ...), pre-workshop interviews
-    Post-workshop                 human evaluators, post-workshop interviews
-    Both                          human evaluators, all interviews
-    Both, incl. LLM scoring       human evaluators and LLM agents (A1 ...) pooled as raters, all interviews
-The last row is set apart: it measures agreement in the mixed panel, so it shows whether adding the agents
-raises or lowers the agreement of the humans alone (the row above it). The rater groups are those of
-data_reliability_analysis.py (GROUPS). Evaluators without a single rating in a cell's scope are left out,
-and one who rated only part of the interviews adds only those. A unit is one interview x one capacity;
-only units rated by at least two evaluators count.
-
-AC2 is computed by gwet_ac2() of data_reliability_analysis.py, so the 'All capacities' cells of the two
-'Both' rows equal the reliability table's gwet_ac2_ordinal for 'Humans' and 'All evaluators'. PA and SD are
-computed here (percent_agreement(), mean_score_sd()); the reliability table has neither.
-
-Colours: Altman's (1991) scale with bounds and names from irrCAC (Benchmark.altman()), its five bands in the
-five LEVELS colours of plot_shared_config.py (poor grey ... very good blue). A value on a
-bound belongs to the higher band, as in irrCAC. The band is read from the point estimate, not from irrCAC's
-probabilistic benchmarking (which needs the standard error), so a colour always matches its value. AC2 is
-truncated toward zero to three decimals so it never contradicts the colour.
-
-An undefined AC2 (no unit with two ratings, or no variation at all) is drawn as a grey cell with a dash.
-
-Input: data/processed/YYYYMMDD_ratings_summary.xlsx (sheet 'results_vertical'), the newest one unless --date
-is given. Output: results/figures/figure13_reliability_analysis_YYYYMMDD.png (PNG only, 16 x 6.6 cm, 300 dpi). No title or
-caption is drawn (they go in the manuscript); the values and the caption are printed to the console.
-
-Usage (from data_analysis/):
-    python code/figure13_reliability_analysis.py
-    python code/figure13_reliability_analysis.py --date 20261106
-"""
 import argparse
 import colorsys
-import io
 import math
 import re
-import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -64,10 +17,10 @@ from plot_shared_config import (
     CAPACITIES, INK, LEVELS, MUTED, OUT_DIR, STAGES, TIME, VERTICAL_SHEET, evaluator_columns, label_ink, latest_summary,
 )
 
-GLOBAL = "all"  # key of the pooled column
+GLOBAL = "all"
 COLUMNS = [*CAPACITIES, GLOBAL]
 COLUMN_LABELS = [*CAPACITIES.values(), "All\ncapacities"]
-HUMANS, MIXED = "Humans", "All evaluators"  # rater groups of data_reliability_analysis.GROUPS
+HUMANS, MIXED = "Humans", "All evaluators"
 
 
 @dataclass(frozen=True)
@@ -75,8 +28,8 @@ class Row:
     key: str
     moments: tuple[str, ...]
     label: str
-    group: str  # rater group
-    apart: bool = False  # drawn a little below the rows above it
+    group: str
+    apart: bool = False
 
 
 ROWS = [
@@ -88,20 +41,16 @@ ROWS = [
 
 
 def soften(color: str, saturation: float = 0.7, lighten: float = 0.04) -> str:
-    """The colour with its saturation scaled by `saturation` and its lightness raised by `lighten` (HLS)."""
     h, l, s = colorsys.rgb_to_hls(*to_rgb(color))
     return to_hex(colorsys.hls_to_rgb(h, min(1.0, l + lighten), s * saturation))
 
 
-SOFT_GREEN = soften(LEVELS[3][1])  # LEVELS' green (#60f070), a little toward pastel
+SOFT_GREEN = soften(LEVELS[3][1])
 
 
 def altman_bands() -> list[tuple[float, str, str]]:
-    """Altman's scale as irrCAC defines it (the bounds do not depend on the coefficient passed), lowest first:
-    (lower bound, legend label, fill)."""
     scale = Benchmark(coeff=0.0, se=1.0).altman()
     bands = sorted(((lb, ub), name.capitalize()) for (lb, ub), name in zip(scale["scale"], scale["Altman"]))
-    # The five level colours of plot_shared_config.LEVELS, lowest first (grey, red, yellow, green, blue).
     fills = [SOFT_GREEN if lv == 3 else color for lv, (_, color) in sorted(LEVELS.items())]
     if len(bands) != len(fills):
         raise RuntimeError(f"irrCAC's Altman scale has {len(bands)} bands, LEVELS has {len(fills)} colours")
@@ -127,14 +76,13 @@ LEGEND_TITLE = "Altman (1991) benchmark scale"
 
 WIDTH_CM, HEIGHT_CM, HEADER_CM, LEGEND_CM = 16, 6.6, 0.0, 1.0
 CM = 1 / 2.54
-FONT, SMALL, TITLE_FONT = 6.5, 5.5, 8  # points
-W, GAP, LABEL_ROWS = 1.0, 0.3, 0.75  # cell width, gap before a set-apart column or row, column label height
-LEFT = 0.13  # first guess at the left edge of the grid; moved so the row labels touch the margin
-MARGIN_CM = 0.05  # space left and right of the chart
+FONT, SMALL, TITLE_FONT = 6.5, 5.5, 8
+W, GAP, LABEL_ROWS = 1.0, 0.3, 0.75
+LEFT = 0.13
+MARGIN_CM = 0.05
 
 
 def trunc(v: float) -> float:
-    """Truncated toward zero to three decimals, so 0.7999 reads 0.799 and sits in the lower band."""
     return v if np.isnan(v) else math.trunc(v * 1000) / 1000
 
 
@@ -145,35 +93,26 @@ def fill_for(v: float) -> str:
 
 
 def pa_text(pa: float, sd: float) -> str:
-    """'21.4% (0.62)': percent agreement and the mean SD of the scores, in rubric levels."""
     if np.isnan(pa):
         return ""
     return f"{pa * 100:.1f}% ({sd:.2f})"
 
 
-# --- agreement measures ---------------------------------------------------------------
-
 def pairable(ratings: np.ndarray) -> np.ndarray:
-    """Units (rows) rated by at least two evaluators."""
     return ratings[np.sum(~np.isnan(ratings), axis=1) >= 2]
 
 
 def percent_agreement(ratings: np.ndarray) -> float:
-    """Share of pairable units on which every rating is the same level."""
     units = pairable(ratings)
     return float(np.mean([len(set(u[~np.isnan(u)])) == 1 for u in units])) if len(units) else np.nan
 
 
 def mean_score_sd(ratings: np.ndarray) -> float:
-    """Mean over pairable units of the sample SD (ddof = 1) of the levels given to the unit."""
     units = pairable(ratings)
     return float(np.mean(np.nanstd(units, axis=1, ddof=1))) if len(units) else np.nan
 
 
-# --- data ------------------------------------------------------------------------
-
 def load(path: Path) -> tuple[pd.DataFrame, dict[str, list[str]]]:
-    """The 'results_vertical' sheet on the rubric's 1-5 scale, and each rater group's evaluators with any rating."""
     df = pd.read_excel(path, sheet_name=VERTICAL_SHEET, dtype={"participante": str})
     df = df[df["capacidad"].isin(CAPACITIES) & df["momento"].isin(STAGES)]
     rated = [c for c in evaluator_columns(df) if df[c].notna().any()]
@@ -188,8 +127,6 @@ def load(path: Path) -> tuple[pd.DataFrame, dict[str, list[str]]]:
 
 
 def cell(subset: pd.DataFrame, raters: list[str]) -> dict:
-    """n (units rated by >= 2 evaluators), AC2, percent agreement, mean SD of the scores and (for comparison
-    only) the pairwise agreement; NaN where undefined."""
     active = [c for c in raters if subset[c].notna().any()]
     ratings = subset[active].to_numpy(dtype=float)
     n = int((np.sum(~np.isnan(ratings), axis=1) >= 2).sum()) if active else 0
@@ -200,13 +137,12 @@ def cell(subset: pd.DataFrame, raters: list[str]) -> dict:
     out["pairwise"] = raw_agreement(ratings, count_matrix(ratings))[0]
     try:
         out["ac2"] = gwet_ac2(ratings)
-    except (ValueError, ZeroDivisionError):  # no variation at all: the coefficient is undefined
+    except (ValueError, ZeroDivisionError):
         pass
     return out
 
 
 def compute(df: pd.DataFrame, raters: dict[str, list[str]]) -> dict:
-    """(column, row key) -> cell."""
     res = {}
     for g in COLUMNS:
         rows = df if g == GLOBAL else df[df["capacidad"] == g]
@@ -215,22 +151,7 @@ def compute(df: pd.DataFrame, raters: dict[str, list[str]]) -> dict:
     return res
 
 
-# --- figure ----------------------------------------------------------------------
-
-def write_retrying(path: Path, data: bytes) -> None:
-    """OneDrive briefly locks a file it is syncing, so the write is retried."""
-    for attempt in range(10):
-        try:
-            path.write_bytes(data)
-            return
-        except OSError:
-            if attempt == 9:
-                raise
-            time.sleep(0.5)
-
-
 def row_positions() -> list[float]:
-    """Bottom edge of each row, top row first; a set-apart row drops by GAP."""
     ys, y = [], 0.0
     for row in reversed(ROWS):
         ys.append(y)
@@ -264,8 +185,6 @@ def figure(res: dict, out: Path) -> None:
     fig.subplots_adjust(left=LEFT, right=0.98, top=1 - (HEADER_CM + 0.2) / HEIGHT_CM,
                         bottom=(LEGEND_CM + 0.15) / HEIGHT_CM)
 
-    # Shift the grid left until the row labels sit at the margin, and stretch it to the right margin;
-    # the legend starts at the same margin.
     fig.canvas.draw()
     renderer = fig.canvas.get_renderer()
     left = min(t.get_window_extent(renderer).x0 for t in ax.texts)
@@ -277,14 +196,12 @@ def figure(res: dict, out: Path) -> None:
                handleheight=0.8, handletextpad=0.5, columnspacing=0.9, borderaxespad=0, borderpad=0)
 
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    buffer = io.BytesIO()
-    fig.savefig(buffer, format="png", facecolor="white")
+    fig.savefig(out, facecolor="white")
     plt.close(fig)
-    write_retrying(out, buffer.getvalue())
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description="Figure 13: inter-rater reliability by capacity and moment. Gwet's AC2 with the raw agreement beneath it.")
     parser.add_argument("--date", help="YYYYMMDD of the ratings summary to draw (default: the newest)")
     args = parser.parse_args()
     summary = latest_summary(args.date)

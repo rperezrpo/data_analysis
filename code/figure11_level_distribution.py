@@ -1,31 +1,5 @@
-"""Figure 11: level distribution. Pre- and post-workshop appropriation levels by capacity, averaged over the human evaluators.
-
-Two diverging stacked bars per capacity: pre-workshop on the left, post-workshop on the right.
-
-Each interview counts once per capacity, at the level of its 'human_average' column (the mean of the
-human evaluators who rated it, written by data_compile_ratings.py), rounded to the nearest level with
-an exact half rounded down (2.5 -> 2, 2.67 -> 3). Interviews no human evaluator rated are left out.
-
-Heights and labels are the share of the bar's interviews at each level (each bar sums to 100%);
-segments under MIN_LABEL % are left unlabelled (too thin for the text).
-
-Levels on the rubric's 1-5 scale with the names of rubric v5 on (Absence ... Leadership), coloured as
-LEVELS in plot_shared_config.py.
-
-The lowest levels (LEVELS_BELOW: Awareness, Absence) stack downwards from the zero line, the others upwards.
-
-Input: data/processed/YYYYMMDD_ratings_summary.xlsx (sheet 'results_vertical'), the newest one
-unless --date is given. Output: results/figures/figure11_level_distribution_YYYYMMDD.png (16 x 6.1 cm, 300 dpi).
-No title or caption is drawn (they go in the manuscript); both are printed to the console.
-
-Usage (from data_analysis/):
-    python code/figure11_level_distribution.py
-    python code/figure11_level_distribution.py --date 20261106
-"""
 import argparse
-import io
 import re
-import time
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -38,36 +12,30 @@ from plot_shared_config import (
 )
 
 HUMAN = re.compile(r"H\d+")
-AVERAGE = "human_average"  # mean of the human evaluators per interview and capacity (data_compile_ratings.py)
+AVERAGE = "human_average"
 TITLE = "Figure 11. Averaged appropriation levels of participants before and after the workshops"
 CAPTION = ("Share of interviews at each level by capacity, human evaluators' average rounded (halves down); "
            "left bar pre, right bar post-workshop")
 LEGEND_TITLE = "Appropriation level of the capacity"
-# Level on the 0-4 scale of LEVELS -> (rubric v5 name, colour).
 STYLES = {lv: (RUBRIC_V5_NAMES[lv], color) for lv, (_, color) in LEVELS.items()}
-# Stacking order outwards from the zero line.
 BELOW = list(LEVELS_BELOW)
 ABOVE = [lv for lv in sorted(LEVELS) if lv not in LEVELS_BELOW]
-OFFSET = 0.19  # distance of the pre and post bar centres from the capacity's centre, in capacity steps
-WIDTH = 0.34  # bar width, in capacity steps
-MIN_LABEL = 8  # % of a bar below which a segment gets no label
-TICK_STEP = 20  # % between gridlines
-# Layout in cm, top to bottom: top margin, plot area, capacity labels and legend.
+OFFSET = 0.19
+WIDTH = 0.34
+MIN_LABEL = 8
+TICK_STEP = 20
 WIDTH_CM, HEADER_CM, PLOT_CM, BOTTOM_CM = 16, 0.25, 4.5, 1.35
-LEFT = 0.13  # first guess at the left edge of the plot area; moved so the level names touch the margin
-MARGIN_CM = 0.05  # space left and right of the chart
+LEFT = 0.13
+MARGIN_CM = 0.05
 CM = 1 / 2.54
-FONT, SMALL, TITLE_FONT = 6.5, 5.5, 8  # points
+FONT, SMALL, TITLE_FONT = 6.5, 5.5, 8
 
 
 def round_half_down(values: pd.Series) -> pd.Series:
-    """Nearest whole level, with an exact half going to the lower level (2.5 -> 2, 2.67 -> 3, 2.33 -> 2)."""
     return np.ceil(values - 0.5).astype(int)
 
 
 def load(path: Path) -> tuple[pd.DataFrame, list[str]]:
-    """One row per interview and capacity (capacidad, momento, average, level on the 0-4 scale), the level
-    being the human average rounded half down; and the human evaluators that rated at least one interview."""
     df = pd.read_excel(path, sheet_name=VERTICAL_SHEET)
     if AVERAGE not in df.columns:
         raise SystemExit(f"{path.name}: no '{AVERAGE}' column; rerun data_compile_ratings.py")
@@ -85,7 +53,6 @@ def load(path: Path) -> tuple[pd.DataFrame, list[str]]:
 
 
 def draw_bar(ax: plt.Axes, x: float, shares: pd.Series) -> None:
-    """One stack around the zero line, each segment labelled with its share of the bar."""
     for direction, levels in ((-1, BELOW), (1, ABOVE)):
         edge = 0.0
         for level in levels:
@@ -95,7 +62,6 @@ def draw_bar(ax: plt.Axes, x: float, shares: pd.Series) -> None:
             color = STYLES[level][1]
             ax.bar(x, direction * share, WIDTH, bottom=edge, color=color, edgecolor="white", linewidth=0.6, zorder=3)
             if share >= MIN_LABEL:
-                # Round half up, so 2 of 16 reads 13% rather than 12%.
                 ax.text(x, edge + direction * share / 2, f"{int(share + 0.5)}%", ha="center", va="center",
                         fontsize=SMALL, color=label_ink(color), zorder=4)
             edge += direction * share
@@ -115,7 +81,6 @@ def plot(ratings: pd.DataFrame, humans: list[str], summary: Path) -> None:
             if (cap, stage) in shares.index:
                 draw_bar(ax, i + sign * OFFSET, shares.loc[(cap, stage)])
 
-    # Symmetric share axis around the zero line, wide enough for the taller side of any bar.
     ymax = TICK_STEP * -(-max(shares[ABOVE].sum(axis=1).max(), shares[BELOW].sum(axis=1).max()) // TICK_STEP)
     ax.set_ylim(-ymax, ymax)
     ticks = range(-int(ymax), int(ymax) + 1, TICK_STEP)
@@ -128,11 +93,9 @@ def plot(ratings: pd.DataFrame, humans: list[str], summary: Path) -> None:
     ax.tick_params(axis="y", labelsize=FONT, pad=2)
 
     fig.subplots_adjust(left=LEFT, top=1 - HEADER_CM / height_cm, bottom=BOTTOM_CM / height_cm)
-    # Legend at the left edge of the whole chart: the share labels.
     fig.canvas.draw()
     renderer = fig.canvas.get_renderer()
     left = min(t.get_window_extent(renderer).x0 for t in ax.get_yticklabels())
-    # Shift the plot left until the y labels sit at the margin, and stretch it to the right margin.
     x = MARGIN_CM / WIDTH_CM
     fig.subplots_adjust(left=LEFT - fig.transFigure.inverted().transform((left, 0))[0] + x, right=1 - x)
 
@@ -146,18 +109,8 @@ def plot(ratings: pd.DataFrame, humans: list[str], summary: Path) -> None:
 
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     out = OUT_DIR / f"figure11_level_distribution_{summary.name.split('_', 1)[0]}.png"
-    # Render to memory first: OneDrive briefly locks a file it is syncing, so the write is retried.
-    buffer = io.BytesIO()
-    fig.savefig(buffer, format="png", facecolor="white")
+    fig.savefig(out, facecolor="white")
     plt.close(fig)
-    for attempt in range(10):
-        try:
-            out.write_bytes(buffer.getvalue())
-            break
-        except OSError:
-            if attempt == 9:
-                raise
-            time.sleep(0.5)
 
     print(f"average of human evaluators {', '.join(humans)}, rounded half down: interviews per capacity, moment and level")
     table = counts.rename(columns={lv: STYLES[lv][0] for lv in LEVELS})
@@ -169,7 +122,7 @@ def plot(ratings: pd.DataFrame, humans: list[str], summary: Path) -> None:
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description='Figure 11: level distribution. Pre- and post-workshop appropriation levels by capacity, averaged over the human evaluators.')
     parser.add_argument("--date", help="YYYYMMDD of the ratings summary to draw (default: the newest)")
     args = parser.parse_args()
     summary = latest_summary(args.date)

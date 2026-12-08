@@ -24,7 +24,7 @@ Rubric `v6_matriz_base.xlsx`, ordinal, five levels:
 | 6 | `biobased_materials` | Recognises the potential and limits of biomaterials in construction. |
 | 7 | `community_participation` | Recognises the potential and limitations of community organisation in managing environmental initiatives or solutions. |
 
-Wording as in the rubric (`capability_en`); the Spanish wording and the level descriptors are in the rubric too.
+Wording as in the rubric (`capability_en`). Evaluators and LLMs used the Spanish wording and the level descriptors, which are in the rubric too.
 
 ## Raw data (`data/raw/`)
 

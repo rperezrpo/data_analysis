@@ -1,25 +1,4 @@
-"""Table 4: mean appropriation level before and after the workshops, by capacity.
-
-Rows    = the seven evaluated capacities, sorted by mean change (largest first), plus "All capacities".
-Columns = Pre, Post (mean level across participants), Change (Post - Pre) and Fell / Same / Rose
-          (number of participants whose level went down / stayed / went up, post vs pre).
-
-Level per interview and capacity = its 'human_average' column (the mean of the human evaluators who
-rated it, written by data_compile_ratings.py), NOT rounded. "All capacities" = mean over every
-participant x capacity. Only participants with both a pre and a post interview are counted.
-
-Inputs: data/processed/YYYYMMDD_ratings_summary.xlsx (sheet 'results_vertical'), the newest one unless
---date is given.
-Output: results/tables/table4_prepost_appropriation_level_YYYYMMDD.xlsx (sheets table4, notes), dated
-like the ratings summary.
-
-Usage (from data_analysis/):
-    python code/table4_prepost_appropriation_level.py
-    python code/table4_prepost_appropriation_level.py --date 20261110
-"""
 import argparse
-import io
-import time
 from pathlib import Path
 
 import pandas as pd
@@ -27,29 +6,26 @@ from openpyxl.styles import Alignment, Border, Font, Side
 
 from plot_shared_config import CAPACITIES, ROOT, STAGES, TABLES_DIR, VERTICAL_SHEET, latest_summary
 
-AVERAGE = "human_average"  # mean of the human evaluators per interview and capacity (data_compile_ratings.py)
+AVERAGE = "human_average"
 CAPS = list(CAPACITIES)
-# Capacity code -> label used in the paper.
 LABELS = {
-    "biobased_materials": "Recognise biobased materials",
-    "community_participation": "Recognise community participation",
-    "functions_vegetation": "Identify functions of vegetation",
     "nbs_definition": "Understand nature-based solutions",
     "climate_hazard": "Understand climate hazards",
-    "identify_landslide": "Know early landslide signs",
     "local_hazard": "Identify local hazards",
+    "identify_landslide": "Know early landslide signs",
+    "functions_vegetation": "Identify functions of vegetation",
+    "biobased_materials": "Recognise biobased materials",
+    "community_participation": "Recognise community participation"
 }
 TOTAL = "All capacities"
 HEADER = ["Capacity", "Pre", "Post", "Change", "Fell / Same / Rose"]
 
 
 def pid(x) -> str:
-    """Participant IDs as three-digit strings ('1', 1, '001' -> '001')."""
     return str(int(float(x))).zfill(3)
 
 
 def load_levels(path: Path) -> pd.DataFrame:
-    """Pre and post level (columns) per participant and capacity (index), complete pairs only."""
     df = pd.read_excel(path, sheet_name=VERTICAL_SHEET, dtype={"participante": str})
     if AVERAGE not in df.columns:
         raise SystemExit(f"{path.name}: no '{AVERAGE}' column; rerun data_compile_ratings.py")
@@ -63,10 +39,11 @@ def load_levels(path: Path) -> pd.DataFrame:
 
 
 def build_table(levels: pd.DataFrame) -> pd.DataFrame:
-    # Rounded to 4 decimals so that averages such as 2.9999999 count as no change.
     change = (levels["post"] - levels["pre"]).round(4)
     rows = []
-    for cap, grp in levels.groupby(level="capacidad"):
+    present = set(levels.index.get_level_values("capacidad"))
+    for cap in (c for c in CAPS if c in present):  # matrix order, not alphabetical
+        grp = levels.xs(cap, level="capacidad", drop_level=False)
         d = change.loc[grp.index]
         rows.append({
             "Capacity": LABELS.get(cap, cap),
@@ -75,7 +52,7 @@ def build_table(levels: pd.DataFrame) -> pd.DataFrame:
             "Change": grp["post"].mean() - grp["pre"].mean(),
             "Fell": int((d < 0).sum()), "Same": int((d == 0).sum()), "Rose": int((d > 0).sum()),
         })
-    table = pd.DataFrame(rows).sort_values("Change", ascending=False, ignore_index=True)
+    table = pd.DataFrame(rows)
     table.loc[len(table)] = {
         "Capacity": TOTAL, "Pre": levels["pre"].mean(), "Post": levels["post"].mean(),
         "Change": levels["post"].mean() - levels["pre"].mean(),
@@ -95,8 +72,8 @@ def write(table: pd.DataFrame, n: int, summary: Path, out: Path) -> None:
         f"Source: {summary.name}",
     ]})
 
-    buffer = io.BytesIO()
-    with pd.ExcelWriter(buffer, engine="openpyxl") as xl:
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with pd.ExcelWriter(out, engine="openpyxl") as xl:
         notes.to_excel(xl, sheet_name="notes", index=False)
         ws = xl.book.create_sheet("table4", 0)
         thin = Side(style="thin", color="000000")
@@ -131,16 +108,6 @@ def write(table: pd.DataFrame, n: int, summary: Path, out: Path) -> None:
             cell.font = Font(bold=True)
         xl.sheets["notes"].column_dimensions["A"].width = 100
 
-    # OneDrive briefly locks a file it is syncing, so the write is retried.
-    out.parent.mkdir(parents=True, exist_ok=True)
-    for attempt in range(10):
-        try:
-            out.write_bytes(buffer.getvalue())
-            break
-        except OSError:
-            if attempt == 9:
-                raise
-            time.sleep(0.5)
 
 
 def main(date: str | None) -> None:
@@ -157,6 +124,6 @@ def main(date: str | None) -> None:
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description='Table 4: mean appropriation level before and after the workshops, by capacity.')
     parser.add_argument("--date", help="YYYYMMDD of the ratings summary to use (default: the newest)")
     main(parser.parse_args().date)

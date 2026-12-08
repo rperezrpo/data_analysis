@@ -1,43 +1,3 @@
-"""Inter-rater reliability of the capacity ratings compiled by 01_compile_ratings.py.
-
-Input: data/processed/YYYYMMDD_ratings_summary.xlsx (by default the newest one), sheet 'results_vertical' - one row per interview
-and capacity (a "unit"), one column per evaluator (H1 ... humans, A1 ...
-LLM agents), levels on the rubric's ordinal 1-5 scale; blank = not rated.
-
-Two indicators for each group of evaluators (GROUPS) and each scope (all
-capacities pooled, then each capacity on its own):
-
-(i)  Raw agreement. For every unit with at least two ratings, the share of
-     rater pairs that gave exactly the same level,
-         p_u = sum_k r_uk (r_uk - 1) / (r_u (r_u - 1)),
-     where r_uk is the number of raters who gave level k to unit u and r_u
-     the number who rated it. Reported as the mean of p_u over units and its
-     standard deviation across units (sample SD, ddof = 1). The mean is irrCAC's
-     percent agreement (CAC(..., weights="identity").gwet()["est"]["pa"]); the SD
-     is computed here, since irrCAC does not return the per-unit p_u. The script
-     stops if the mean of p_u differs from irrCAC's pa.
-
-(ii) Gwet's AC2 (Gwet, 2014, ch. 3 and 5) from irrCAC (CAC(...).gwet()), with
-     ordinal weights w_kl = 1 - C(|k - l| + 1, 2) / C(q, 2), q = 5 levels, for any
-     number of raters and missing ratings. The chance term uses the full
-     five-level scale (categories=LEVELS), not only the levels observed. Set
-     AC2_WEIGHTS to "quadratic" or "linear" for those weights.
-
-Libraries: irrCAC (Python port of Gwet's R irrCAC; installed with
-`pip install --no-deps irrCAC` because 0.4.4 pins scipy==1.12.0, which has no
-Python 3.13 build). Its version goes into 'settings'.
-
-Output: results/tables/YYYYMMDD_reliability_results.xlsx (dated with the run date;
-a second run on the same day overwrites it; sheets 'reliability' and 'settings')
-and the same table printed to the console.
-
-Usage (from data_analysis/; paths do not depend on the working directory):
-    python code/02_reliability_analysis.py
-    python code/02_reliability_analysis.py --summary other_summary.xlsx --out other_results.xlsx
-
-References
-    Gwet, K. L. (2014). Handbook of inter-rater reliability (4th ed.). Advanced Analytics.
-"""
 import argparse
 import importlib.metadata
 import re
@@ -50,17 +10,16 @@ from irrCAC.raw import CAC
 from openpyxl.styles import Font
 from openpyxl.utils import get_column_letter
 
-ROOT = Path(__file__).resolve().parent.parent  # data_analysis/
+ROOT = Path(__file__).resolve().parent.parent
 SUMMARY_DIR = ROOT / "data" / "processed"
-SUMMARY_NAME = "ratings_summary.xlsx"  # as written by data_compile_ratings.py, with a YYYYMMDD_ prefix
+SUMMARY_NAME = "ratings_summary.xlsx"
 OUT_FILE = ROOT / "results" / "tables" / f"{date.today():%Y%m%d}_reliability_results.xlsx"
 SHEET = "results_vertical"
 
-LEVELS = (1, 2, 3, 4, 5)  # the rubric's ordinal scale
-AC2_WEIGHTS = "ordinal"  # "ordinal", "quadratic", "linear" or "identity" (= Gwet's AC1)
+LEVELS = (1, 2, 3, 4, 5)
+AC2_WEIGHTS = "ordinal"
 ALL_CAPACITIES = "all capacities"
 
-# Group name -> regular expression matched against the evaluator columns.
 GROUPS = {
     "Humans": r"H\d+",
     "LLM agents": r"A\d+",
@@ -68,14 +27,11 @@ GROUPS = {
 }
 EVALUATOR_COLUMN = re.compile(r"[AH]\d+")
 INDICATORS = ("agreement", "agreement_sd", f"gwet_ac2_{AC2_WEIGHTS}")
-DIGITS = 10        # irrCAC rounds its output to this many digits (default 5)
-TOLERANCE = 1e-6   # for the cross-check against irrCAC's pa
+DIGITS = 10
+TOLERANCE = 1e-6
 
-
-# --- counts --------------------------------------------------------------------
 
 def count_matrix(ratings: np.ndarray) -> np.ndarray:
-    """Units x raters (NaN = missing) -> units x levels: r_uk, how many raters gave level k to unit u."""
     return np.stack([(ratings == level).sum(axis=1) for level in LEVELS], axis=1).astype(float)
 
 
@@ -86,21 +42,16 @@ def check_levels(ratings: np.ndarray) -> None:
         raise ValueError(f"ratings outside the scale {LEVELS}: {outside}")
 
 
-# --- (i) raw agreement ------------------------------------------------------------
-
 def cac(ratings: np.ndarray, weights: str) -> CAC:
-    """irrCAC object for units x raters ratings, on the full five-level scale."""
     return CAC(pd.DataFrame(ratings), weights=weights, categories=list(LEVELS), digits=DIGITS)
 
 
 def raw_agreement(ratings: np.ndarray, counts: np.ndarray) -> tuple[float, float]:
-    """Mean (irrCAC) and SD across units of the share of agreeing rater pairs, over units with >= 2 ratings."""
     r_u = counts.sum(axis=1)
     pairable = r_u >= 2
     if not pairable.any():
         return np.nan, np.nan
     pa = cac(ratings, "identity").gwet()["est"]["pa"]
-    # Per-unit shares, only for the SD; their mean must reproduce irrCAC's pa.
     c, r = counts[pairable], r_u[pairable]
     p_u = (c * (c - 1)).sum(axis=1) / (r * (r - 1))
     if abs(p_u.mean() - pa) > TOLERANCE:
@@ -109,13 +60,9 @@ def raw_agreement(ratings: np.ndarray, counts: np.ndarray) -> tuple[float, float
     return float(pa), float(sd)
 
 
-# --- (ii) Gwet's AC2 -----------------------------------------------------------------
-
 def gwet_ac2(ratings: np.ndarray) -> float:
     return float(cac(ratings, AC2_WEIGHTS).gwet()["est"]["coefficient_value"])
 
-
-# --- analysis -------------------------------------------------------------------------
 
 def reliability_row(ratings: np.ndarray) -> dict:
     counts = count_matrix(ratings)
@@ -135,18 +82,16 @@ def analyse(df: pd.DataFrame) -> pd.DataFrame:
     evaluators = [c for c in df.columns if EVALUATOR_COLUMN.fullmatch(str(c))]
     df[evaluators] = df[evaluators].apply(pd.to_numeric, errors="raise")
     check_levels(df[evaluators].to_numpy(dtype=float))
-    capacities = list(dict.fromkeys(df["capacidad"]))  # order of first appearance
+    capacities = list(dict.fromkeys(df["capacidad"]))
 
     rows = []
     for group, pattern in GROUPS.items():
         columns = [c for c in evaluators if re.fullmatch(pattern, str(c))]
         for scope in [ALL_CAPACITIES, *capacities]:
             subset = df if scope == ALL_CAPACITIES else df[df["capacidad"] == scope]
-            # Only evaluators who rated something in this scope count as raters.
             active = [c for c in columns if subset[c].notna().any()]
             row = {"group": group, "scope": scope, "raters": ", ".join(active), "n_raters": len(active)}
             if len(active) < 2:
-                # Not enough evaluators with ratings yet: the row is kept, the indicators left blank.
                 row.update(dict.fromkeys(INDICATORS, np.nan), n_units=0, n_ratings=0,
                            note="fewer than two evaluators with ratings")
             else:
@@ -194,7 +139,6 @@ def write_workbook(path: Path, results: pd.DataFrame) -> None:
 
 
 def latest_summary() -> Path:
-    """Newest YYYYMMDD_ratings_summary.xlsx in SUMMARY_DIR (the date prefix sorts chronologically)."""
     dated = sorted(p for p in SUMMARY_DIR.glob(f"*_{SUMMARY_NAME}") if re.fullmatch(r"\d{8}", p.name.split("_")[0]))
     if not dated:
         raise FileNotFoundError(f"no YYYYMMDD_{SUMMARY_NAME} in {SUMMARY_DIR}; run data_compile_ratings.py first")
@@ -202,7 +146,7 @@ def latest_summary() -> Path:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description='Inter-rater reliability of the capacity ratings compiled by data_compile_ratings.py.')
     parser.add_argument("--summary", type=Path, default=None,
                         help=f"workbook written by data_compile_ratings.py (default: newest YYYYMMDD_{SUMMARY_NAME})")
     parser.add_argument("--out", type=Path, default=OUT_FILE, help="workbook to write the results to")

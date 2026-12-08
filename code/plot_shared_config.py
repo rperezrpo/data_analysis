@@ -1,25 +1,3 @@
-"""Shared configuration, data loading and drawing helpers for the capacity figures.
-
-Used by plots_capabilities_analysis.py, plot_change_distribution.py and
-plot_trajectories.py. Workbooks, level scales, capacity names and every colour
-are defined here and nowhere else.
-
-Two workbook formats are read:
-- horizontal (overall_results_*.xlsx): one row per participant, pre_<capacity>
-  and post_<capacity> columns, levels on the figures' 0-4 scale. From v6.1 on
-  (results_v6.1.xlsx) the levels are on the rubric's 1-5 scale and each sheet
-  ('Revisor', 'Mediana A1-A4') is an assessment of its own;
-- vertical (results_v3.3.xlsx onwards): sheet 'results_vertical', one row per
-  interview and capacity (codigo, participante, momento, capacidad) and one
-  column per evaluator (H1, A1 ...), levels on the rubric's 1-5 scale. Each
-  evaluator column is drawn as an assessment of its own.
-
-Inputs and outputs follow the data_analysis/ layout: the ratings summary is
-data/processed/YYYYMMDD_ratings_summary.xlsx (written by data_compile_ratings.py)
-and figures go to results/figures/. Without arguments the scripts draw the
-newest summary; --date YYYYMMDD, or the dated file name, picks a specific run.
-Workbooks of earlier rounds are still found in code/source/ if kept there.
-"""
 import argparse
 import re
 from dataclasses import dataclass
@@ -29,29 +7,24 @@ import matplotlib.pyplot as plt
 import pandas as pd
 from matplotlib.colors import to_rgb
 
-HERE = Path(__file__).resolve().parent  # data_analysis/code/
-ROOT = HERE.parent  # data_analysis/
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
 PROCESSED_DIR = ROOT / "data" / "processed"
 TABLES_DIR = ROOT / "results" / "tables"
 OUT_DIR = ROOT / "results" / "figures"
-SOURCE_DIR = HERE / "source"  # workbooks of earlier rounds (overall_results_*, results_v*), if kept
-# Where a workbook named without a folder is looked for, in order.
+SOURCE_DIR = HERE / "source"
 SEARCH_DIRS = (PROCESSED_DIR, TABLES_DIR, SOURCE_DIR, SOURCE_DIR / "overall", HERE)
 
-# Outputs of data_compile_ratings.py and data_reliability_analysis.py, written as YYYYMMDD_<name>.
 SUMMARY_NAME = "ratings_summary.xlsx"
 RELIABILITY_NAME = "reliability_results.xlsx"
 DATE_PREFIX = re.compile(r"(\d{8})_(.+)")
 
 VERTICAL_SHEET = "results_vertical"
-RUBRIC_OFFSET = 1  # vertical workbooks store the rubric's 1-5 levels; figures use 0-4
-# Evaluator columns: H1, A1 ... in vertical workbooks, "Evaluador ..." in the reviewer matrices.
+RUBRIC_OFFSET = 1
 EVALUATOR_COLUMN = re.compile(r"[HA]\d+|evaluador.*", re.IGNORECASE)
-PANEL_COLUMN = "panel"  # consensus of the LLM agents, derived on reading (see read_vertical)
+PANEL_COLUMN = "panel"
 
 
-#Okabe-Ito colour palette chosen for colour blind accessibility, hex codes retrieved from https://conceptviz.app/blog/okabe-ito-palette-hex-codes-complete-reference 
-# Level -> (label, fill colour), on the 0-4 scale. Level 0 is the rubric's level 1, below Weak.
 LEVELS = {
     0: ("Lacks", "#b0aea6"),
     1: ("Weak", "#CC79A7"),
@@ -60,17 +33,14 @@ LEVELS = {
     4: ("Strong", "#56B4E9"),
 }
 
-# Interview moment -> (label, colour), for pre/post comparisons; keys as in STAGES and 'momento'.
 TIME = {
     "pre": ("Pre-workshop", "#CC79A7"),
     "post": ("Post-workshop", "#009E73"),
 }
 
-# Level names from rubric v5 on (columns 1_absence ... 5_leadership), on the 0-4 scale.
 RUBRIC_V5_NAMES = {0: "Absence", 1: "Awareness", 2: "Competence", 3: "Expertise", 4: "Leadership"}
 FOUR_LEVELS = (1, 2, 3, 4)
 FIVE_LEVELS = (0, 1, 2, 3, 4)
-# Levels drawn below the zero line in the levels figure, from the line outwards.
 LEVELS_BELOW = (1, 0)
 
 
@@ -78,12 +48,12 @@ LEVELS_BELOW = (1, 0)
 class Workbook:
     file: str
     title: str
-    suffix: str  # appended to output file names
-    levels: tuple[int, ...]  # the rubric's scale; scores outside it are rejected
-    evaluator: str | None = None  # evaluator column of a vertical workbook; None for a horizontal one
-    sheet: str | None = None  # sheet of a horizontal workbook; None for 'horizontal' or the first sheet
-    offset: int = 0  # subtracted from a horizontal workbook's scores to reach the 0-4 scale
-    names: dict[int, str] | None = None  # level names of its rubric; None for those in LEVELS
+    suffix: str
+    levels: tuple[int, ...]
+    evaluator: str | None = None
+    sheet: str | None = None
+    offset: int = 0
+    names: dict[int, str] | None = None
 
     @property
     def path(self) -> Path:
@@ -91,11 +61,10 @@ class Workbook:
 
     @property
     def level_styles(self) -> dict[int, tuple[str, str]]:
-        """Level -> (label, fill colour), with the names of this workbook's rubric."""
         return {lv: ((self.names or {}).get(lv, label), color) for lv, (label, color) in LEVELS.items()}
 
 
-VERTICAL_VERSIONS = ("v3.3", "v4.1")  # source/results_<version>.xlsx
+VERTICAL_VERSIONS = ("v3.3", "v4.1")
 WORKBOOKS = [
     Workbook("overall_results_v1.xlsx", "Human assessment", "", FOUR_LEVELS),
     Workbook("overall_results_LLM.xlsx", "LLM-as-judge assessment", "_LLM", FOUR_LEVELS),
@@ -126,13 +95,11 @@ CAPACITIES = {
     "biobased_materials": "Benefits of\nbio-based",
     "community_participation": "Community\nparticipation",
 }
-# Column names used by older workbooks -> current capacity key.
 ALIASES = {"sbn_definition": "nbs_definition", "benefits_biobased": "biobased_materials"}
 STAGES = ("pre", "post")
 
 LEGEND_TITLE = "Appropriation level of the capacity"
 
-# Change in level (post minus pre) -> colour. Drops darken in orange, gains in blue.
 _CHANGE_COLORS = {
     -4: "#7a2c0e", -3: "#7a2c0e", -2: "#b3441a", -1: "#eb6834",
     0: "#b0aea6",
@@ -147,17 +114,14 @@ def _change_label(change: int) -> str:
     return f"{sign}{abs(change)} level{'s' if abs(change) > 1 else ''}"
 
 
-# Change score -> (label, colour), for every change the five-level scale allows.
 CHANGES = {change: (_change_label(change), color) for change, color in _CHANGE_COLORS.items()}
 
-# The only non-data colours; everything else inherits them through rcParams.
 INK = "#0b0b0b"
 MUTED = "#52514e"
 GRID = "#e1e0d9"
 
 plt.rcParams.update({
-    "font.family": "sans-serif",
-    "font.sans-serif": ["Segoe UI", "Arial", "DejaVu Sans"],
+    "font.family": "Arial",
     "font.size": 9,
     "text.color": INK,
     "axes.labelcolor": MUTED,
@@ -178,10 +142,7 @@ plt.rcParams.update({
 })
 
 
-# --- data -------------------------------------------------------------------
-
 def dated_files(name: str, folder: Path = PROCESSED_DIR) -> dict[str, Path]:
-    """Date (YYYYMMDD) -> path of every YYYYMMDD_<name> in folder, oldest first."""
     found = {}
     for path in sorted(folder.glob(f"*_{name}")):
         match = DATE_PREFIX.fullmatch(path.name)
@@ -191,7 +152,6 @@ def dated_files(name: str, folder: Path = PROCESSED_DIR) -> dict[str, Path]:
 
 
 def dated(name: str, folder: Path = PROCESSED_DIR, date: str | None = None) -> Path:
-    """YYYYMMDD_<name> in folder: the one of `date` if given, else the newest."""
     found = dated_files(name, folder)
     if date:
         if date not in found:
@@ -203,27 +163,19 @@ def dated(name: str, folder: Path = PROCESSED_DIR, date: str | None = None) -> P
 
 
 def latest_summary(date: str | None = None) -> Path:
-    """The ratings summary of `date` (YYYYMMDD), or the newest one."""
     return dated(SUMMARY_NAME, PROCESSED_DIR, date)
 
 
 def latest_reliability(date: str | None = None) -> Path:
-    """The reliability results of `date` (YYYYMMDD), or the newest ones."""
     return dated(RELIABILITY_NAME, TABLES_DIR, date)
 
 
 def run_date(path: Path) -> str | None:
-    """'2026-11-06' for a file named 20261106_..., else None."""
     match = DATE_PREFIX.fullmatch(Path(path).name)
     return f"{match.group(1)[:4]}-{match.group(1)[4:6]}-{match.group(1)[6:]}" if match else None
 
 
 def locate(file: str | Path) -> Path:
-    """Path of a workbook: as given if it exists, else the first of SEARCH_DIRS that holds it.
-
-    A name without a date prefix (ratings_summary.xlsx) that only exists dated
-    resolves to the newest YYYYMMDD_<name>; give the dated name for a specific run.
-    """
     file = Path(file)
     if file.exists():
         return file
@@ -246,18 +198,11 @@ def evaluator_columns(df: pd.DataFrame) -> list[str]:
 
 
 def low_median(row: pd.Series) -> float:
-    """Median that, for an even count, takes the lower middle value, so it is always a score some agent gave."""
     values = row.dropna().sort_values()
     return values.iloc[(len(values) - 1) // 2] if len(values) else float("nan")
 
 
 def read_vertical(path: Path) -> pd.DataFrame:
-    """The 'results_vertical' sheet with every evaluator column shifted to the 0-4 scale.
-
-    Adds PANEL_COLUMN, the low median of the agents (A1 ...). It is not an
-    evaluator column, so the evaluator figures leave it out.
-    """
-    # Codes keep their leading zeros ("001") only if read as text.
     df = pd.read_excel(path, sheet_name=VERTICAL_SHEET, dtype={"participante": str, "codigo": str})
     evaluators = evaluator_columns(df)
     df[evaluators] = df[evaluators].apply(pd.to_numeric) - RUBRIC_OFFSET
@@ -268,11 +213,6 @@ def read_vertical(path: Path) -> pd.DataFrame:
 
 
 def resolve(name: str) -> list[Workbook]:
-    """Workbooks for a file name, optionally narrowed to one evaluator as 'file.xlsx:A1'.
-
-    Registered workbooks come first; an unknown vertical file gives one workbook
-    per evaluator column, an unknown horizontal file is read on the five-level scale.
-    """
     spec, sep, evaluator = name.rpartition(":")
     if not sep or not spec or re.search(r"[\\/]", evaluator):
         spec, evaluator = name, ""
@@ -286,14 +226,12 @@ def resolve(name: str) -> list[Workbook]:
     if evaluator:
         columns = [evaluator]
     else:
-        # Evaluators without a single rating yet (an empty rater folder) are left out.
         sheet = pd.read_excel(path, sheet_name=VERTICAL_SHEET)
         columns = [c for c in evaluator_columns(sheet) if sheet[c].notna().any()]
     return [vertical_workbook(path, ev) for ev in columns]
 
 
 def vertical_workbook(path: Path, evaluator: str) -> Workbook:
-    """One evaluator column of a vertical workbook; a dated ratings summary gets a readable title."""
     when = run_date(path)
     if not when:
         return Workbook(str(path), f"{path.stem}, {evaluator}", f"_{path.stem}_{evaluator}", FIVE_LEVELS, evaluator)
@@ -308,15 +246,10 @@ def vertical_workbook(path: Path, evaluator: str) -> Workbook:
 
 
 def default_workbooks(date: str | None = None) -> list[Workbook]:
-    """Every rated evaluator of the ratings summary of `date`, or of the newest one."""
     return resolve(str(latest_summary(date)))
 
 
 def workbooks_from_cli(description: str) -> tuple[list[Workbook], bool]:
-    """Workbooks named on the command line, or those of the ratings summary (--date, default newest).
-
-    The flag is True when workbooks were named explicitly.
-    """
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("workbooks", nargs="*",
                         help="workbook.xlsx[:evaluator] (default: every evaluator of the ratings summary)")
@@ -333,7 +266,6 @@ def _horizontal_scores(path: Path, sheet: str | None = None, offset: int = 0) ->
     sheets = pd.ExcelFile(path).sheet_names
     sheet = sheet or ("horizontal" if "horizontal" in sheets else sheets[0])
     raw = pd.read_excel(path, sheet_name=sheet, header=None)
-    # The table does not start at A1: locate the header row by its 'id' cell.
     header = raw.index[raw.eq("id").any(axis=1)][0]
     df = raw.iloc[header + 1:].set_axis(raw.iloc[header], axis=1)
     df = df.rename(columns=lambda c: next(
@@ -361,12 +293,6 @@ def _vertical_scores(path: Path, evaluator: str) -> pd.DataFrame:
 
 
 def load_scores(wb: Workbook) -> pd.DataFrame:
-    """One row per participant and capacity: id, capacity, pre, post, change.
-
-    A missing score stays NaN, so a participant with only one of the two still
-    counts for that stage. Change is post minus pre; the workbook's own
-    change_* columns are not used.
-    """
     scores = (
         _vertical_scores(wb.path, wb.evaluator) if wb.evaluator
         else _horizontal_scores(wb.path, wb.sheet, wb.offset)
@@ -381,25 +307,16 @@ def load_scores(wb: Workbook) -> pd.DataFrame:
 
 
 def load_paired(wb: Workbook) -> pd.DataFrame:
-    """load_scores restricted to participants with both a pre and a post score, as integers."""
     paired = load_scores(wb).dropna(subset=["pre", "post"])
     return paired.astype({"pre": int, "post": int, "change": int}).reset_index(drop=True)
 
 
-# --- drawing ----------------------------------------------------------------
-
 def label_ink(fill: str) -> str:
-    """Black or white, whichever reads on the given fill."""
     r, g, b = (c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in to_rgb(fill))
     return "white" if 0.2126 * r + 0.7152 * g + 0.0722 * b < 0.25 else INK
 
 
 def draw_diverging_bar(ax: plt.Axes, x: float, row: pd.Series, below, above, styles, width: float) -> None:
-    """One stack around the zero line; each segment is labelled with its share of the bar.
-
-    `below` and `above` list the categories from the zero line outwards; `styles`
-    maps a category to (label, colour).
-    """
     total = row.sum()
     for direction, categories in ((-1, below), (1, above)):
         edge = 0
@@ -409,7 +326,6 @@ def draw_diverging_bar(ax: plt.Axes, x: float, row: pd.Series, below, above, sty
                 continue
             color = styles[category][1]
             ax.bar(x, direction * n, width, bottom=edge, color=color, edgecolor="white", linewidth=1.5, zorder=3)
-            # Round half up, so 2 of 16 reads 13% rather than 12%.
             ax.text(
                 x, edge + direction * n / 2, f"{int(100 * n / total + 0.5)}%",
                 ha="center", va="center", color=label_ink(color), zorder=4,
@@ -418,7 +334,6 @@ def draw_diverging_bar(ax: plt.Axes, x: float, row: pd.Series, below, above, sty
 
 
 def style_count_axis(ax: plt.Axes, ymax: int) -> None:
-    """Symmetric participant axis around the zero line, with the capacities named underneath."""
     ax.set_ylim(-ymax - 0.5, ymax + 0.5)
     ticks = range(-ymax, ymax + 1, 4)
     ax.set_yticks(ticks, [abs(t) for t in ticks])
@@ -432,7 +347,6 @@ def style_count_axis(ax: plt.Axes, ymax: int) -> None:
 
 
 def swatch_legend(ax: plt.Axes, styles, categories, title: str) -> None:
-    """Row of colour swatches above the plot for the given categories."""
     ax.legend(
         [plt.Rectangle((0, 0), 1, 1, color=styles[c][1]) for c in categories],
         [styles[c][0] for c in categories],
